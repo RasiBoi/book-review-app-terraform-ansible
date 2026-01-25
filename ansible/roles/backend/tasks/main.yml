@@ -1,0 +1,69 @@
+---
+- name: Clone backend repository
+  git:
+    repo: "{{ backend_repo_url }}"
+    dest: /home/ubuntu/app
+    version: main
+    force: yes
+
+- name: Set ownership to ubuntu for backend app
+  file:
+    path: /home/ubuntu/app
+    owner: ubuntu
+    group: ubuntu
+    recurse: yes
+
+- name: Install backend dependencies
+  npm:
+    path: /home/ubuntu/app/backend
+    state: present
+  become_user: ubuntu
+
+- name: Create .env file for backend
+  copy:
+    dest: /home/ubuntu/app/backend/.env
+    content: |
+      DB_HOST={{ db_host }}
+      DB_USER={{ db_user }}
+      DB_PASSWORD={{ db_password }}
+      DB_NAME={{ db_name }}
+      PORT=3001
+    owner: ubuntu
+    group: ubuntu
+    mode: '0600'
+
+- name: Install PyMySQL library for Ansible MySQL modules
+  pip:
+    name: PyMySQL
+    executable: pip3
+  become: yes
+
+- name: Create database if not exists
+  shell: |
+    mysql -h {{ db_host }} -u {{ db_user }} -p{{ db_password }} -e "CREATE DATABASE IF NOT EXISTS {{ db_name }};"
+  args:
+    executable: /bin/bash
+  environment:
+    MYSQL_PWD: "{{ db_password }}"
+  ignore_errors: yes
+
+- name: Stop any existing PM2 backend process
+  shell: pm2 delete backend || true
+  args:
+    executable: /bin/bash
+  become_user: ubuntu
+  ignore_errors: yes
+
+- name: Start backend with PM2
+  shell: |
+    cd /home/ubuntu/app/backend
+    pm2 start src/server.js --name backend
+  args:
+    executable: /bin/bash
+  become_user: ubuntu
+
+- name: Save PM2 process list
+  shell: pm2 save
+  args:
+    executable: /bin/bash
+  become_user: ubuntu

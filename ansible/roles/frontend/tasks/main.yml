@@ -1,0 +1,86 @@
+---
+- name: Add swap space (Prevents OOM crashes on t3.micro)
+  shell: |
+    if [ ! -f /swapfile ]; then
+      sudo fallocate -l 2G /swapfile
+      sudo chmod 600 /swapfile
+      sudo mkswap /swapfile
+      sudo swapon /swapfile
+      echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+    fi
+  args:
+    executable: /bin/bash
+
+- name: Install Nginx
+  apt:
+    name: nginx
+    state: present
+
+- name: Clone frontend repository
+  git:
+    repo: "{{ frontend_repo_url }}"
+    dest: /var/www/app
+    version: main
+    force: yes
+
+- name: Set ownership to ubuntu for frontend app
+  file:
+    path: /var/www/app
+    owner: ubuntu
+    group: ubuntu
+    recurse: yes
+
+- name: Install frontend dependencies
+  npm:
+    path: /var/www/app/frontend
+    state: present
+  become_user: ubuntu
+
+- name: Create frontend environment file
+  copy:
+    dest: /var/www/app/frontend/.env.local
+    content: |
+      NEXT_PUBLIC_API_URL=/api
+    owner: ubuntu
+    group: ubuntu
+
+- name: Build frontend
+  shell: |
+    cd /var/www/app/frontend
+    npm run build
+  args:
+    executable: /bin/bash
+  become_user: ubuntu
+
+- name: Stop any existing PM2 nextjs process
+  shell: pm2 delete nextjs || true
+  args:
+    executable: /bin/bash
+  become_user: ubuntu
+  ignore_errors: yes
+
+- name: Start frontend app using PM2
+  shell: |
+    cd /var/www/app/frontend
+    pm2 start npm --name nextjs -- start
+  args:
+    executable: /bin/bash
+  become_user: ubuntu
+
+- name: Save PM2 process list
+  shell: pm2 save
+  args:
+    executable: /bin/bash
+  become_user: ubuntu
+
+- name: Configure Nginx for Next.js and API proxy
+  template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/sites-available/default
+  notify: Restart Nginx
+
+- name: Ensure Nginx is running
+  service:
+    name: nginx
+    state: started
+    enabled: yes
